@@ -104,5 +104,8 @@ def generate(
         "report": str(report), "jsbsim": str(jsbsim), "flightgear_launcher": str(launcher),
         "warnings": performance.warnings,
     }
+    controller_launcher = output / "flightgear" / "launch_with_controller.sh"
+    if controller_launcher.exists():
+        summary["flight_controller_launcher"] = str(controller_launcher)
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary

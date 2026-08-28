@@ -119,3 +119,9 @@ RC_INITIAL_THROTTLE=0.25 output/flightgear/launch_flightgear.sh
 
 W/S change throttle in 10% steps. A/D or Left/Right control roll, Q/E controls
 rudder, and Up/Down controls pitch.
+
+When STL geometry is supplied, the generated FlightGear aircraft starts in an
+RC-scale Chase View. Trailing regions are separated into highlighted aileron,
+elevator, and rudder objects and animated from the actual JSBSim commands. The
+separation is inferred from geometry; dedicated control-surface STL components
+would be required for exact hinge seams on an unusual layout.

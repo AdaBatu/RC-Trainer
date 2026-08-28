@@ -108,6 +108,22 @@ def validate_config(cfg: dict[str, Any]) -> None:
     initial_throttle = float(flightgear.get("initial_throttle", 0.0))
     if not 0.0 <= initial_throttle <= 1.0:
         raise ConfigError("flightgear.initial_throttle must be between 0 and 1")
+    controller = cfg.get("flight_controller", {})
+    if not isinstance(controller, dict):
+        raise ConfigError("flight_controller must be a mapping")
+    if bool(controller.get("enabled", False)):
+        if str(controller.get("type", "automaton_aero")) != "automaton_aero":
+            raise ConfigError("flight_controller.type must be automaton_aero")
+        _required(controller, "source_dir", "flight_controller")
+        loop_hz = float(controller.get("loop_hz", 100.0))
+        if not 10.0 <= loop_hz <= 500.0:
+            raise ConfigError("flight_controller.loop_hz must be between 10 and 500")
+        max_attitude = float(controller.get("max_setpoint_deg", 30.0))
+        if not 0.0 < max_attitude <= 60.0:
+            raise ConfigError("flight_controller.max_setpoint_deg must be between 0 and 60")
+        for key in ("roll_output_sign", "pitch_output_sign"):
+            if float(controller.get(key, 1.0 if key == "roll_output_sign" else -1.0)) not in (-1.0, 1.0):
+                raise ConfigError(f"flight_controller.{key} must be -1 or 1")
 
 
 def resolve_path(cfg: dict[str, Any], value: str | Path) -> Path:

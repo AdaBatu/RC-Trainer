@@ -1,5 +1,13 @@
 aircraft: {name: MyCFDPlane}
 flightgear: {initial_throttle: 0.0}
+flight_controller:
+  enabled: true
+  type: automaton_aero
+  source_dir: ../../AutomatonAero
+  loop_hz: 100
+  max_setpoint_deg: 30
+  roll_output_sign: 1
+  pitch_output_sign: -1
 mass: {total_kg: 3.4}
 reference: {source: geometry}
 # The STL source uses +x aft. This x value places the CG 6.5 cm behind the

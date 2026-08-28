@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 import os
 import stat
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import trimesh
 
 from .aero import AeroPolar, atmospheric_metrics
@@ -230,29 +233,110 @@ def generate_jsbsim(cfg: dict, polar: AeroPolar, controls: list[ControlDerivativ
             stale.unlink()
 
 
-def _write_ac3d(model_path: Path, target: Path) -> None:
-    """Write the CFD surface in FlightGear's natively supported AC3D format."""
+def _write_ac3d(model_path: Path, target: Path, cfg: dict | None = None) -> dict[str, dict]:
+    """Write the CFD surface as named AC3D objects, including movable controls."""
     mesh = trimesh.load_mesh(model_path, force="mesh", process=False)
+    groups: dict[str, np.ndarray] = {}
+    pivots: dict[str, dict] = {}
+    if cfg and cfg.get("controls") and cfg.get("reference"):
+        centers = mesh.triangles_center
+        normals = mesh.face_normals
+        span = float(cfg["reference"]["span_m"])
+        chord = float(cfg["reference"]["chord_m"])
+        # Identify the outer wing first, then use its chord bounds to locate
+        # trailing-edge ailerons. Tail controls are separated by face normal.
+        outer_wing = np.abs(centers[:, 1]) > 0.20 * span
+        outer_wing &= centers[:, 0] > mesh.bounds[0, 0] + 0.20 * mesh.extents[0]
+        if np.any(outer_wing):
+            wing_x_min = float(np.min(centers[outer_wing, 0]))
+            wing_x_max = float(np.max(centers[outer_wing, 0]))
+            aileron_hinge = wing_x_min + 0.48 * (wing_x_max - wing_x_min)
+            ailerons = outer_wing & (centers[:, 0] <= aileron_hinge)
+            ailerons &= np.abs(centers[:, 1]) > 0.38 * (span / 2.0)
+            groups["left_aileron"] = ailerons & (centers[:, 1] < 0)
+            groups["right_aileron"] = ailerons & (centers[:, 1] > 0)
+            tail = centers[:, 0] < wing_x_min - max(0.02, 0.08 * chord)
+            groups["elevator"] = tail & (np.abs(normals[:, 2]) > 0.45)
+            groups["elevator"] &= np.abs(centers[:, 1]) > 0.015 * span
+            groups["rudder"] = tail & (np.abs(normals[:, 1]) > 0.45)
+            groups["rudder"] &= np.abs(centers[:, 1]) < 0.06 * span
+            groups["rudder"] &= centers[:, 2] > mesh.bounds[0, 2] + 0.10 * mesh.extents[2]
+
+    # Ensure every face belongs to at most one moving object.
+    claimed = np.zeros(len(mesh.faces), dtype=bool)
+    for key in ("rudder", "elevator", "left_aileron", "right_aileron"):
+        mask = groups.get(key, np.zeros(len(mesh.faces), dtype=bool)) & ~claimed
+        if int(np.count_nonzero(mask)) < 8:
+            groups.pop(key, None)
+            continue
+        groups[key] = mask
+        claimed |= mask
+        vertices = mesh.vertices[np.unique(mesh.faces[mask])]
+        hinge_x = float(np.max(vertices[:, 0]))
+        pivots[key] = {
+            "center": (-hinge_x, float(np.mean(vertices[:, 2])), float(np.mean(vertices[:, 1]))),
+            "axis": (0, 1, 0) if key == "rudder" else (0, 0, 1),
+        }
+
+    face_groups: list[tuple[str, np.ndarray, int]] = [("aircraft", ~claimed, 0)]
+    face_groups.extend((name, groups[name], 1) for name in pivots)
     lines = [
         "AC3Db",
         'MATERIAL "aircraft" rgb 0.72 0.72 0.76 amb 0.20 0.20 0.20 emis 0 0 0 spec 0.25 0.25 0.25 shi 32 trans 0',
-        "OBJECT world", "kids 1", "OBJECT poly", 'name "aircraft"', "loc 0 0 0",
-        f"numvert {len(mesh.vertices)}",
+        'MATERIAL "control-surfaces" rgb 0.95 0.28 0.08 amb 0.25 0.08 0.02 emis 0 0 0 spec 0.35 0.35 0.35 shi 48 trans 0',
+        "OBJECT world", f"kids {len(face_groups)}",
     ]
-    # Geometry uses engineering axes (x forward, y right/span, z up).
-    # FlightGear's AC3D aircraft convention is x aft, y up, z right.
-    lines.extend(f"{-x:.9g} {z:.9g} {y:.9g}" for x, y, z in mesh.vertices)
-    lines.append(f"numsurf {len(mesh.faces)}")
-    for face in mesh.faces:
-        lines.extend(("SURF 0x30", "mat 0", "refs 3"))
-        lines.extend(f"{int(index)} 0 0" for index in face)
-    lines.append("kids 0")
+    for object_name, face_mask, material in face_groups:
+        faces = mesh.faces[face_mask]
+        used, inverse = np.unique(faces, return_inverse=True)
+        local_faces = inverse.reshape((-1, 3))
+        lines.extend(("OBJECT poly", f'name "{object_name}"', "loc 0 0 0", f"numvert {len(used)}"))
+        # Geometry uses engineering axes (x forward, y right/span, z up).
+        # FlightGear's AC3D aircraft convention is x aft, y up, z right.
+        lines.extend(f"{-x:.9g} {z:.9g} {y:.9g}" for x, y, z in mesh.vertices[used])
+        lines.append(f"numsurf {len(local_faces)}")
+        for face in local_faces:
+            lines.extend(("SURF 0x30", f"mat {material}", "refs 3"))
+            lines.extend(f"{int(index)} 0 0" for index in face)
+        lines.append("kids 0")
     target.write_text("\n".join(lines) + "\n")
+    return pivots
+
+
+def _write_flightgear_model(target: Path, ac_name: str, pivots: dict[str, dict], cfg: dict) -> None:
+    properties = {
+        "left_aileron": "/fdm/jsbsim/fcs/left-aileron-cmd",
+        "right_aileron": "/fdm/jsbsim/fcs/right-aileron-cmd",
+        "elevator": "/fdm/jsbsim/fcs/elevator-cmd",
+        "rudder": "/fdm/jsbsim/fcs/rudder-cmd",
+    }
+    config_names = {"left_aileron": "left_aileron", "right_aileron": "right_aileron", "elevator": "elevator", "rudder": "rudder"}
+    root = ET.Element("PropertyList")
+    ET.SubElement(root, "path").text = ac_name
+    for name, pivot in pivots.items():
+        animation = ET.SubElement(root, "animation")
+        ET.SubElement(animation, "type").text = "rotate"
+        ET.SubElement(animation, "object-name").text = name
+        ET.SubElement(animation, "property").text = properties[name]
+        control = cfg["controls"].get(config_names[name], {})
+        factor = max(abs(float(control.get("max_negative_deg", -20))), abs(float(control.get("max_positive_deg", 20))))
+        ET.SubElement(animation, "factor").text = f"{factor:.6g}"
+        center = ET.SubElement(animation, "center")
+        for axis_name, value in zip(("x-m", "y-m", "z-m"), pivot["center"]):
+            ET.SubElement(center, axis_name).text = f"{value:.9g}"
+        axis = ET.SubElement(animation, "axis")
+        for axis_name, value in zip(("x", "y", "z"), pivot["axis"]):
+            ET.SubElement(axis, axis_name).text = str(value)
+    ET.indent(root)
+    ET.ElementTree(root).write(target, encoding="utf-8", xml_declaration=True)
 
 
 def generate_flightgear(cfg: dict, jsbsim_path: Path, directory: Path, model_path: Path | None = None) -> Path:
     name = str(cfg["aircraft"]["name"]); directory.mkdir(parents=True, exist_ok=True)
     initial_throttle = float(cfg.get("flightgear", {}).get("initial_throttle", 0.0))
+    controller_cfg = cfg.get("flight_controller", {})
+    controller_available = bool(controller_cfg.get("enabled", False))
+    max_setpoint_deg = float(controller_cfg.get("max_setpoint_deg", 30.0))
     aircraft_dir = directory / name; aircraft_dir.mkdir(parents=True, exist_ok=True)
     for stale_name in ("aircraft.obj",):
         stale = aircraft_dir / stale_name
@@ -261,8 +345,10 @@ def generate_flightgear(cfg: dict, jsbsim_path: Path, directory: Path, model_pat
     target = aircraft_dir / f"{name}.xml"; target.write_bytes(jsbsim_path.read_bytes())
     model_name = ""
     if model_path and model_path.exists():
-        model_name = "aircraft.ac"
-        _write_ac3d(model_path, aircraft_dir / model_name)
+        ac_name = "aircraft.ac"
+        pivots = _write_ac3d(model_path, aircraft_dir / ac_name, cfg)
+        model_name = "aircraft-model.xml"
+        _write_flightgear_model(aircraft_dir / model_name, ac_name, pivots, cfg)
     engine_src = jsbsim_path.parent / "Engines"; engine_dst = aircraft_dir / "Engines"; engine_dst.mkdir(exist_ok=True)
     for p in engine_src.glob("*.xml"): (engine_dst / p.name).write_bytes(p.read_bytes())
     set_xml = f'''<?xml version="1.0"?>
@@ -270,6 +356,7 @@ def generate_flightgear(cfg: dict, jsbsim_path: Path, directory: Path, model_pat
   <sim>
     <description>{name} generated RC aircraft</description><author>RC Trainer Generator</author><minimum-fg-version>2024.1</minimum-fg-version><flight-model>jsb</flight-model><aero>{name}</aero><model><path>{model_name}</path></model>
     <rc-trainer><initial-throttle type="double">{initial_throttle:.6g}</initial-throttle></rc-trainer>
+    <rc-trainer><controller><enabled type="bool">false</enabled><max-setpoint-deg type="double">{max_setpoint_deg:.6g}</max-setpoint-deg><roll-setpoint-deg type="double">0</roll-setpoint-deg><pitch-setpoint-deg type="double">0</pitch-setpoint-deg><roll-output type="double">0</roll-output><pitch-output type="double">0</pitch-output></controller></rc-trainer>
     <current-view><view-number type="int">2</view-number></current-view>
     <view n="2"><config><y-offset-m type="double">1.5</y-offset-m><z-offset-m type="double">-7.0</z-offset-m></config></view>
   </sim>
@@ -308,12 +395,22 @@ var adjust_throttle = func(delta) {
 
 var set_aileron = func(value) {
     setprop("/controls/flight/aileron", value);
-    setprop("/fdm/jsbsim/fcs/aileron-cmd-norm", value);
+    if (getprop("/sim/rc-trainer/controller/enabled")) {
+        var maximum = getprop("/sim/rc-trainer/controller/max-setpoint-deg");
+        setprop("/sim/rc-trainer/controller/roll-setpoint-deg", value * maximum);
+    } else {
+        setprop("/fdm/jsbsim/fcs/aileron-cmd-norm", value);
+    }
 }
 
 var set_elevator = func(value) {
     setprop("/controls/flight/elevator", value);
-    setprop("/fdm/jsbsim/fcs/elevator-cmd-norm", value);
+    if (getprop("/sim/rc-trainer/controller/enabled")) {
+        var maximum = getprop("/sim/rc-trainer/controller/max-setpoint-deg");
+        setprop("/sim/rc-trainer/controller/pitch-setpoint-deg", -value * maximum);
+    } else {
+        setprop("/fdm/jsbsim/fcs/elevator-cmd-norm", value);
+    }
 }
 
 var set_rudder = func(value) {
@@ -329,6 +426,7 @@ setlistener("/sim/signals/fdm-initialized", func {
         if (remaining > 0) settimer(func { initialize_throttle(remaining - 1); }, 0.1);
     }
     initialize_throttle(20);
+    settimer(func { view.setView(2); }, 0.5);
     print("RC Trainer: electric thrust ready; initial throttle=" ~ getprop("/sim/rc-trainer/initial-throttle"));
 });
 '''
@@ -341,6 +439,41 @@ RC_INITIAL_THROTTLE="${{RC_INITIAL_THROTTLE:-{initial_throttle:.6g}}}"
 exec "$FG_BIN" --fg-aircraft="${{0:A:h}}" --aircraft={name} --fdm=jsb --timeofday=noon --airport=BIKF --runway=02 --on-ground --vc=0 --disable-terrasync "--prop:/sim/rc-trainer/initial-throttle=$RC_INITIAL_THROTTLE" "$@"
 ''')
     launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    controller_launcher = directory / "launch_with_controller.sh"
+    if controller_available:
+        source_dir = Path(str(controller_cfg["source_dir"])).expanduser()
+        if not source_dir.is_absolute():
+            source_dir = Path(cfg["_config_dir"]) / source_dir
+        source_dir = source_dir.resolve()
+        if not (source_dir / "Core" / "Src" / "pid.c").exists():
+            raise ValueError(f"AutomatonAero source directory is invalid: {source_dir}")
+        manifest = {
+            "type": "automaton_aero", "source_dir": str(source_dir),
+            "build_dir": str((directory / ".controller-build").resolve()),
+            "loop_hz": float(controller_cfg.get("loop_hz", 100.0)),
+            "roll_output_sign": float(controller_cfg.get("roll_output_sign", 1.0)),
+            "pitch_output_sign": float(controller_cfg.get("pitch_output_sign", -1.0)),
+            "max_setpoint_deg": max_setpoint_deg,
+        }
+        manifest_path = directory / "controller_config.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        controller_launcher.write_text(f'''#!/bin/zsh
+set -eu
+SCRIPT_DIR="${{0:A:h}}"
+PYTHON_BIN="${{PYTHON_BIN:-{sys.executable}}}"
+CONTROLLER_PORT="${{CONTROLLER_PORT:-5501}}"
+"$SCRIPT_DIR/launch_flightgear.sh" "--telnet=$CONTROLLER_PORT" "--prop:/sim/rc-trainer/controller/enabled=true" "$@" &
+fg_pid=$!
+cleanup() {{
+  kill "$fg_pid" 2>/dev/null || true
+  wait "$fg_pid" 2>/dev/null || true
+}}
+trap cleanup EXIT INT TERM
+"$PYTHON_BIN" -m rc_trainer.automaton "$SCRIPT_DIR/controller_config.json" --port "$CONTROLLER_PORT"
+''')
+        controller_launcher.chmod(controller_launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    elif controller_launcher.exists():
+        controller_launcher.unlink()
     return launcher
 
 

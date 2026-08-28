@@ -7,7 +7,7 @@ import jsbsim
 import trimesh
 
 from rc_trainer.generator import generate
-from rc_trainer.outputs import _write_ac3d
+from rc_trainer.outputs import _write_ac3d, _write_flightgear_model
 
 
 def test_ac3d_visual_axis_conversion(tmp_path: Path):
@@ -21,6 +21,17 @@ def test_ac3d_visual_axis_conversion(tmp_path: Path):
     target = tmp_path / "aircraft.ac"
     _write_ac3d(source, target)
     assert "-1 3 2" in target.read_text().splitlines()
+
+
+def test_flightgear_control_surface_animation(tmp_path: Path):
+    target = tmp_path / "aircraft-model.xml"
+    pivots = {"elevator": {"center": (0.4, 0.0, 0.0), "axis": (0, 0, 1)}}
+    cfg = {"controls": {"elevator": {"max_negative_deg": -30, "max_positive_deg": 30}}}
+    _write_flightgear_model(target, "aircraft.ac", pivots, cfg)
+    xml = target.read_text()
+    assert "<object-name>elevator</object-name>" in xml
+    assert "<property>/fdm/jsbsim/fcs/elevator-cmd</property>" in xml
+    assert "<factor>30</factor>" in xml
 
 
 def test_user_table_generation(tmp_path: Path):
@@ -59,6 +70,7 @@ def test_user_table_generation(tmp_path: Path):
     startup = (output / "flightgear" / "MyRCPlane" / "MyRCPlane.nas").read_text()
     assert "/sim/signals/fdm-initialized" in startup
     assert 'initialize_throttle(20)' in startup
+    assert 'view.setView(2)' in startup
     assert "/fdm/jsbsim/fcs/throttle-cmd-norm" in startup
     assert "--on-ground --vc=0" in launcher
     assert "--airport=BIKF --runway=02" in launcher
