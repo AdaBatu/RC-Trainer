@@ -1,0 +1,77 @@
+aircraft:
+  name: MyRCPlane
+
+flightgear:
+  initial_throttle: 0.0
+
+mass:
+  total_kg: 3.4
+
+reference:
+  area_m2: 0.448
+  span_m: 1.60
+  chord_m: 0.28
+
+cg_m: {x: 0.45, y: 0.0, z: 0.03}
+
+aero:
+  mode: USER_TABLE
+  interpolation_step_deg: 0.25
+
+aero_table:
+  alpha_deg: [-10,-8,-6,-4,-2,0,2,4,6,8,10,12,14,16]
+  CL: [-0.6,-0.45,-0.30,-0.15,0.05,0.30,0.70,0.90,1.08,1.22,1.33,1.40,1.38,1.20]
+  CD: [0.10,0.075,0.055,0.043,0.034,0.030,0.050,0.060,0.078,0.100,0.130,0.175,0.240,0.340]
+  Cm: [0.15,0.13,0.11,0.09,0.07,0.05,0.01,-0.03,-0.07,-0.11,-0.15,-0.18,-0.21,-0.23]
+
+controls:
+  elevator:
+    type: elevator
+    area_m2: 0.038
+    lever_arm_m: {x: -0.65, y: 0.0, z: 0.02}
+    max_positive_deg: 30
+    max_negative_deg: -30
+  left_aileron:
+    type: aileron
+    area_m2: 0.025
+    lever_arm_m: {x: -0.05, y: -0.55, z: 0.0}
+    max_positive_deg: 25
+    max_negative_deg: -25
+  right_aileron:
+    type: aileron
+    area_m2: 0.025
+    lever_arm_m: {x: -0.05, y: 0.55, z: 0.0}
+    max_positive_deg: 25
+    max_negative_deg: -25
+  rudder:
+    type: rudder
+    area_m2: 0.030
+    lever_arm_m: {x: -0.62, y: 0.0, z: 0.10}
+    max_positive_deg: 30
+    max_negative_deg: -30
+
+propulsion:
+  propeller: "13x6.5"
+  prop_count: 1
+  motor:
+    kv_rpm_per_v: 1100
+    battery_cells: 4
+    battery_voltage_loaded_v: 14.8
+  static_thrust_N: 40
+  static_thrust_scope: TOTAL
+  rpm_efficiency: 0.85
+  pitch_speed_efficiency: 0.80
+  thrust_curve_exponent: 1.5
+  max_electrical_power_W: 1000
+  power_scope: TOTAL
+  motor_efficiency: 0.85
+  esc_efficiency: 0.97
+
+environment:
+  density_kg_m3: 1.225
+  dynamic_viscosity_pa_s: 1.81e-5
+  speed_of_sound_mps: 343
+
+analysis:
+  reference_velocity_mps: 18
+  speed_sweep_points: 160

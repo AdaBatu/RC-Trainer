@@ -1,0 +1,47 @@
+Metadata-Version: 2.4
+Name: rc-trainer-generator
+Version: 0.1.0
+Summary: Generate JSBSim/FlightGear RC aircraft models from aerodynamic tables or OpenFOAM CFD
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: PyYAML>=6.0
+Requires-Dist: numpy>=1.24
+Requires-Dist: scipy>=1.10
+Requires-Dist: matplotlib>=3.7
+Requires-Dist: trimesh>=4.0
+Provides-Extra: test
+Requires-Dist: pytest>=7.4; extra == "test"
+
+# RC Trainer Generator
+
+A macOS-compatible Python tool that builds a flyable JSBSim/FlightGear aircraft
+from either a user-supplied aerodynamic polar (`USER_TABLE`) or an automated
+OpenFOAM sweep (`AUTO_CFD`). Control surfaces are analytical; no deflected STL
+files are needed.
+
+## Quick start
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[test]'
+rc-trainer generate examples/user_table.yaml
+```
+
+Outputs are written below `output/`: a dense polar, propulsion speed sweep,
+plots, engineering report, JSBSim XML, and a FlightGear aircraft directory with
+a macOS launcher.
+
+To inspect configuration without generating files:
+
+```bash
+rc-trainer validate examples/user_table.yaml
+```
+
+`USER_TABLE` requires no Docker. `AUTO_CFD` uses
+`opencfd/openfoam-default`, probes its OpenFOAM environment, creates a reusable
+case, runs the AoA sweep by changing freestream direction (not geometry), and
+accepts only converged points unless configured otherwise.
+
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for inputs and physical
+assumptions.

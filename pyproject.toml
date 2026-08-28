@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rc-trainer-generator"
+version = "0.1.0"
+description = "Generate JSBSim/FlightGear RC aircraft models from aerodynamic tables or OpenFOAM CFD"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "PyYAML>=6.0",
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "matplotlib>=3.7",
+  "trimesh>=4.0",
+  "manifold3d>=3.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.4", "jsbsim>=1.2"]
+
+[project.scripts]
+rc-trainer = "rc_trainer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

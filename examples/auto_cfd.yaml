@@ -1,0 +1,60 @@
+aircraft: {name: MyCFDPlane}
+flightgear: {initial_throttle: 0.0}
+mass: {total_kg: 3.4}
+reference: {source: geometry}
+# The STL source uses +x aft. This x value places the CG 6.5 cm behind the
+# transformed wing leading edge (x≈0.03348 m). Adjust z to your measured CG.
+cg_m: {x: -0.03152, y: 0.0, z: 0.03}
+
+geometry:
+  body_stl: "geometry/model stl - body.stl"
+  wing_stl: "geometry/model stl - wing.stl"
+  tail_stl: "geometry/model stl - tail.stl"
+  misc_stl: "geometry/model stl - misc.stl"
+  scale_to_m: 0.001
+  flip_x: true
+  mirror_y_components: [body, wing, tail]
+
+aero: {mode: AUTO_CFD, interpolation_step_deg: 0.25}
+cfd:
+  mesh_level: nominal
+  aoa_deg: [-6,-4,0,4,8,12,16,20,24]
+  velocity_mps: 18.0
+  density_kg_m3: 1.225
+  dynamic_viscosity_pa_s: 1.81e-5
+  include_questionable: true
+  max_interpolation_gap_deg: 4
+  processors: 8
+  domain_lengths: {upstream: 2, downstream: 4, side: 3, top: 2, bottom: 2}
+  poststall:
+    enabled: true
+    alpha_end_deg: 30
+    step_deg: 2
+    cd_at_90_deg: 1.8
+
+convergence:
+  max_iterations: 800
+  coefficient_window: 200
+  check_interval: 200
+  CL_range_max: 0.003
+  CD_range_max: 0.0015
+  Cm_range_max: 0.003
+  residual_max: 0.05
+
+controls:
+  elevator: {type: elevator, area_m2: 0.038, lever_arm_m: {x: -0.65, y: 0, z: 0.02}, max_positive_deg: 30, max_negative_deg: -30}
+  left_aileron: {type: aileron, area_m2: 0.025, lever_arm_m: {x: -0.05, y: -0.55, z: 0}, max_positive_deg: 25, max_negative_deg: -25}
+  right_aileron: {type: aileron, area_m2: 0.025, lever_arm_m: {x: -0.05, y: 0.55, z: 0}, max_positive_deg: 25, max_negative_deg: -25}
+  rudder: {type: rudder, area_m2: 0.030, lever_arm_m: {x: -0.62, y: 0, z: 0.10}, max_positive_deg: 15, max_negative_deg: -15}
+
+propulsion:
+  propeller: "13x7"
+  prop_count: 1
+  motor: {kv_rpm_per_v: 1100, battery_cells: 4, battery_voltage_loaded_v: 14.8}
+  static_thrust_N: 40
+  rpm_efficiency: 0.85
+  pitch_speed_efficiency: 0.80
+  thrust_curve_exponent: 1.5
+  max_electrical_power_W: 1000
+  motor_efficiency: 0.85
+  esc_efficiency: 0.97
